@@ -1,6 +1,7 @@
 from collections import Counter, defaultdict
 from heapq import heappop, heappush
 from .contracts import outlet
+from ..trial import operational_priority
 
 def select_representatives(frame, versions):
     control = outlet(frame,versions)
@@ -32,16 +33,13 @@ def select_representatives(frame, versions):
     return finalize(frame,control,picked)
 
 
-def operational_priority(option, frame):
-    at = frame.demand.at
-    request = frame.demand.custody_details
-    return (option.custody_details.get('itinerary', {}).get('finish', at), option.custody_details.get('transfer_cost', 10**5), -option.score, option.ref)
-
-
 def finalize(frame, proof, delivered):
     frame.approved_handoffs = delivered
     frame.pickup_trace['decision'] = 'promise-handoff_ready' if delivered else 'promise-handoff_no_action'
     frame.pickup_trace['publication'] = proof.ref
+    active = frame.internal.get('trial')
+    if active is not None:
+        frame.pickup_trace['trial'] = active.describe()
     attach_bundle(frame)
     publication_record(frame)
 
@@ -94,5 +92,9 @@ def publication_record(frame):
     origin = {name: frame.corridor_releases[name] for name in ('handoff_terms', 'courier_routes', 'route_embargo', 'pickup_offer') if name in frame.corridor_releases}
     packet = {'records': proof, 'catalogue': origin, 'scope': frame.demand.scope, 'time': frame.demand.at}
     if proof:
-        frame.pickup_trace['pickup_offer_receipt'] = {'count': len(proof), 'digest': checksum(packet),
-                                                         'versions': {key: value['version'] for key, value in origin.items()}}
+        receipt = {'count': len(proof), 'digest': checksum(packet),
+                   'versions': {key: value['version'] for key, value in origin.items()}}
+        active = frame.internal.get('trial')
+        if active is not None:
+            receipt['trial'] = active.describe()
+        frame.pickup_trace['pickup_offer_receipt'] = receipt

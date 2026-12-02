@@ -123,6 +123,36 @@ class HandoffInquiry:
 
 
 @dataclass(frozen=True, slots=True)
+class SignedOutcome:
+    receipt: int
+    at: int
+    actor: str
+    scope: str | None
+    routes: dict
+
+    @classmethod
+    def parse(cls, raw, actor=None):
+        unknown = raw.keys() - {'receipt', 'at', 'actor', 'scope', 'routes'}
+        if unknown:
+            raise ContractError('unknown_feedback_field', min(unknown))
+        claimed_actor = raw.get('actor', actor or 'operator')
+        if actor is not None and claimed_actor != actor:
+            raise ContractError('actor_mismatch', 'the request actor is determined by the gateway')
+        routes = raw.get('routes')
+        if not isinstance(routes, dict) or len(routes) > 64:
+            raise ContractError('invalid_routes', 'routes must be an object with at most 64 entries')
+        checked = {}
+        for reference, signed in routes.items():
+            name = key(reference, 'route')
+            checked[name] = boolean(signed, name)
+        return cls(integer(raw.get('receipt'), 'receipt', 0, 2**63 - 1),
+                   instant(raw.get('at', int(time.time())), 'at'),
+                   key(claimed_actor, 'actor'),
+                   key(raw['scope'], 'scope') if raw.get('scope') is not None else None,
+                   checked)
+
+
+@dataclass(frozen=True, slots=True)
 class CourierOffer:
     ref: str
     label: str
@@ -158,6 +188,7 @@ class RouteReview:
     withdrawn: set[str] = field(default_factory=set)
     pickup_trace: dict = field(default_factory=dict)
     approved_handoffs: list[dict] = field(default_factory=list)
+    revision: int = 0
 
     def __post_init__(self):
         self.clinic_terms = self.clinic_terms or terms(self.demand.query)

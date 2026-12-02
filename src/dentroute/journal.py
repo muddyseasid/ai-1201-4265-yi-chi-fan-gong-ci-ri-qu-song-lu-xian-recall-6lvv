@@ -30,8 +30,16 @@ CREATE TABLE IF NOT EXISTS commands (command_id TEXT PRIMARY KEY, digest TEXT NO
 CREATE TABLE IF NOT EXISTS lookups (
     id INTEGER PRIMARY KEY, actor TEXT NOT NULL, revision INTEGER NOT NULL, thread TEXT,
     clue TEXT, scope TEXT NOT NULL, search_at INTEGER NOT NULL, count INTEGER NOT NULL,
-    experiment TEXT, arm TEXT, outcome_epoch TEXT);
+    experiment TEXT, arm TEXT, outcome_epoch TEXT, pickup TEXT);
 CREATE INDEX IF NOT EXISTS conversation_latest ON lookups(actor, thread, id DESC);
+CREATE TABLE IF NOT EXISTS exposure_routes (
+    exposure INTEGER NOT NULL REFERENCES lookups(id) ON DELETE CASCADE,
+    route TEXT NOT NULL, PRIMARY KEY(exposure, route));
+CREATE TABLE IF NOT EXISTS outcomes (
+    exposure INTEGER NOT NULL, route TEXT NOT NULL, signed INTEGER NOT NULL CHECK (signed IN (0, 1)),
+    epoch TEXT NOT NULL, reported_at INTEGER NOT NULL,
+    PRIMARY KEY(exposure, route),
+    FOREIGN KEY(exposure, route) REFERENCES exposure_routes(exposure, route));
 
 
 
@@ -154,10 +162,100 @@ class HandoffRegister:
 
 
     @staticmethod
-    def record_lookup(db, demand, revision, clue, results, allocation):
+    def record_lookup(db, demand, revision, clue, results, allocation, routes=()):
         experiment, arm, epoch = allocation or (None, None, None)
+        pickup = demand.custody_details.get('pickup_from')
         cursor = db.execute('''INSERT INTO lookups(actor, revision, thread, clue, scope, search_at, count,
-                                                   experiment, arm, outcome_epoch) VALUES (?,?,?,?,?,?,?,?,?,?)''',
+                                                   experiment, arm, outcome_epoch, pickup) VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
                             (demand.actor, revision, demand.thread, clue if demand.thread else None, demand.scope,
-                             demand.at, results, experiment, arm, epoch))
-        return cursor.lastrowid
+                             demand.at, results, experiment, arm, epoch, pickup))
+        identity = cursor.lastrowid
+        # Only the routes printed on this receipt are eligible for a signed outcome.
+        db.executemany('INSERT OR IGNORE INTO exposure_routes(exposure, route) VALUES (?,?)',
+                       [(identity, route) for route in routes])
+        return identity
+
+    @staticmethod
+    def epoch_of(db, receipt):
+        row = db.execute('SELECT outcome_epoch FROM lookups WHERE id=?', (receipt,)).fetchone()
+        return row[0] if row else None
+
+    @staticmethod
+    def trial_history(db, pickup, epoch):
+        '''Signed samples from this batch, grouped by arm then route.'''
+        pickup_samples = {}
+        site_samples = {}
+        for arm, route, signed in db.execute('''
+                SELECT l.arm, o.route, o.signed FROM outcomes o
+                JOIN lookups l ON l.id=o.exposure WHERE o.epoch=?''', (epoch,)):
+            arm = arm or 'control'
+            site_samples.setdefault(arm, {}).setdefault(route, {'signed': 0, 'total': 0})
+            sample = site_samples[arm][route]
+            sample['signed'] += signed
+            sample['total'] += 1
+        if pickup:
+            for arm, route, signed in db.execute('''
+                    SELECT l.arm, o.route, o.signed FROM outcomes o
+                    JOIN lookups l ON l.id=o.exposure
+                    WHERE o.epoch=? AND l.pickup IS NOT NULL AND l.pickup=?''', (epoch, pickup)):
+                arm = arm or 'control'
+                pickup_samples.setdefault(arm, {}).setdefault(route, {'signed': 0, 'total': 0})
+                sample = pickup_samples[arm][route]
+                sample['signed'] += signed
+                sample['total'] += 1
+        return {'pickup': pickup_samples, 'site': site_samples, 'exposures': {}}
+
+    @staticmethod
+    def batch_exposures(db, pickup, epoch):
+        '''Receipts in this batch that actually offered routes to the pickup.'''
+        counted = {}
+        for arm, receipts in db.execute('''SELECT arm, count(*) FROM lookups
+                                           WHERE outcome_epoch=? AND pickup IS NOT NULL AND pickup=?
+                                             AND count > 0 AND arm IS NOT NULL
+                                           GROUP BY arm''', (epoch, pickup)):
+            counted[arm or 'control'] = receipts
+        return counted
+
+    @staticmethod
+    def pending_exposure(db, actor, receipt, scope):
+        '''A stored lookup receipt; the reporting actor may differ from the requester.'''
+        if type(receipt) is not int or receipt < 1:
+            return None
+        row = db.execute('SELECT * FROM lookups WHERE id=?', (receipt,)).fetchone()
+        if row is None:
+            return None
+        if scope is not None and row['scope'] != scope:
+            return None
+        return row
+
+    @staticmethod
+    def receipt_routes(db, receipt):
+        return {route for route, in db.execute('SELECT route FROM exposure_routes WHERE exposure=?', (receipt,))}
+
+    @staticmethod
+    def record_outcomes(db, receipt, epoch, visible, reports, at):
+        '''Store one signed outcome per (receipt, route).
+
+        A route must already appear on the stored receipt; routes that were
+        never printed on it are ignored and reported back.  Retrying the same
+        receipt and route keeps the first result and is reported as replayed;
+        a different result for an already-recorded route is a conflict.  The
+        epoch is the one snapshotted on the lookup, so a report that arrives
+        after a later publication still lands in the batch that produced it.
+        '''
+        recorded, replayed, ignored = {}, 0, []
+        for route, signed in reports.items():
+            if route not in visible:
+                ignored.append(route)
+                continue
+            prior = db.execute('SELECT signed FROM outcomes WHERE exposure=? AND route=?',
+                               (receipt, route)).fetchone()
+            if prior is not None:
+                if bool(prior[0]) != signed:
+                    raise ContractError('feedback_conflict', route)
+                replayed += 1
+                continue
+            db.execute('''INSERT INTO outcomes(exposure, route, signed, epoch, reported_at)
+                          VALUES (?,?,?,?,?)''', (receipt, route, int(signed), epoch, at))
+            recorded[route] = signed
+        return {'recorded': recorded, 'replayed': replayed, 'ignored': ignored}

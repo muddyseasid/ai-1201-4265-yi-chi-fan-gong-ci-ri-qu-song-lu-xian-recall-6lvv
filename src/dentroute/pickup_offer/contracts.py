@@ -33,7 +33,20 @@ def outlet(frame, rows):
 
 
 OPTIONS = {'minimum_choices': lambda value, name: integer(value, name, 0, 20),
-           'mandatory_group': key}
+           'mandatory_group': key,
+           'trial_experiment': key,
+           'trial_candidate': key,
+           'trial_min_samples': lambda value, name: integer(value, name, 1, 20),
+           'trial_candidate_cap': lambda value, name: integer(value, name, 1, 20)}
+
+
+def trial_binding(versions, profile=0):
+    '''The active publication row; its own module version defines the batch.'''
+    from .. import trial
+    for row in versions:
+        if trial.TRIAL_FIELDS & row.keys():
+            return trial.configure(row, profile)
+    return trial.configure({}, profile)
 
 
 def verify(row, existing):
@@ -42,3 +55,5 @@ def verify(row, existing):
             raise ContractError('ambiguous_publication', ref)
     if row.fields.get('mandatory_group') and row.fields.get('minimum_choices', 0) < 1:
         raise ContractError('invalid_group_requirement', row.ref)
+    if row.fields.get('trial_min_samples') and row.fields.get('trial_candidate_cap', 0) < row.fields['trial_min_samples']:
+        raise ContractError('invalid_trial_budget', row.ref)

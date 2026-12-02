@@ -1,5 +1,5 @@
 from .journal import HandoffRegister
-from .schema import ContractError, HandoffInquiry, RouteReview, boolean, checksum, encode, instant, integer, key, text
+from .schema import ContractError, HandoffInquiry, RouteReview, SignedOutcome, boolean, checksum, encode, instant, integer, key, text
 
 from .handoff_terms import service as handoff_terms
 from .courier_routes import service as courier_routes
@@ -8,6 +8,8 @@ from .pickup_deadlines import service as pickup_deadlines
 from .route_custody import service as route_custody
 from .route_embargo import service as route_embargo
 from .pickup_offer import service as pickup_offer
+from .pickup_offer.contracts import trial_binding
+from . import trial
 
 ORDER = (handoff_terms, courier_routes, laboratory_corridors, pickup_deadlines, route_custody, route_embargo, pickup_offer)
 OPERATORS = {module.STAGE: module for module in ORDER}
@@ -115,7 +117,19 @@ class CourierDesk:
             revision = self.journal.head(db)
             source = self.journal.read_profiles(db, revision)
             frame = RouteReview(demand, preceding_handoff=self.journal.remembered(db, demand),
-                          withdrawn=self.journal.withdrawal_refs(db))
+                          withdrawn=self.journal.withdrawal_refs(db), revision=revision)
+            profile, digest, settings = source.get(pickup_offer.STAGE, (0, '', []))
+            batch = trial_binding(settings, profile)
+            frame.internal['batch'] = batch
+            pickup = demand.custody_details.get('pickup_from')
+            if pickup:
+                history = self.journal.trial_history(db, pickup, batch.epoch)
+                history['exposures'] = self.journal.batch_exposures(db, pickup, batch.epoch)
+                frame.internal['trial'] = batch.assigned(trial.choose(batch, history))
+            else:
+                # Without a pickup stop the trial cannot attribute signatures,
+                # so the control ordering - the established one - is used.
+                frame.internal['trial'] = batch
 
             for module in ORDER:
                 profile, digest, rows = source.get(module.STAGE, (0, '', []))
@@ -124,15 +138,29 @@ class CourierDesk:
                     laboratory_corridors.prepare(frame, source.get(laboratory_corridors.STAGE, (0, '', []))[2])
                     frame.indexed = self.journal.find_refs(db, module.STAGE, profile, frame.clinic_terms)
                 module.evaluate(frame, rows)
+            active = frame.internal.get('trial') or frame.internal.get('batch')
+            routes = [item['ref'] for item in frame.approved_handoffs]
             exposure = self.journal.record_lookup(db, demand, revision, frame.pickup_trace.get('remember'),
-                                                  len(frame.approved_handoffs), frame.pickup_trace.pop('allocation', None))
+                                                  len(frame.approved_handoffs), active.allocation(), routes)
+            if 'trial' in frame.pickup_trace:
+                frame.pickup_trace['trial']['receipt'] = exposure
         for private_field in ('remember',):
             frame.pickup_trace.pop(private_field, None)
         return {'revision': revision, 'request': exposure, 'profiles': frame.corridor_releases, 'result': frame.approved_handoffs,
                 'context': frame.pickup_trace, 'reasons': dict(sorted(frame.routing_exclusions.items()))}
 
     def feedback(self, raw, actor=None):
-        raise ContractError('unsupported_feedback', 'this workflow does not allocate exposures')
+        report = SignedOutcome.parse(raw, actor)
+        with self.journal.transaction(change=True) as db:
+            stored = self.journal.pending_exposure(db, None, report.receipt, report.scope)
+            if stored is None:
+                raise ContractError('unknown_receipt', str(report.receipt))
+            visible = self.journal.receipt_routes(db, report.receipt)
+            outcome = self.journal.record_outcomes(db, report.receipt, self.journal.epoch_of(db, report.receipt),
+                                                   visible, report.routes, report.at)
+            epoch = self.journal.epoch_of(db, report.receipt)
+        return {'receipt': report.receipt, 'epoch': epoch, 'scope': report.scope,
+                'routes': sorted(visible), **outcome}
 
     def status(self):
         with self.journal.transaction() as db:

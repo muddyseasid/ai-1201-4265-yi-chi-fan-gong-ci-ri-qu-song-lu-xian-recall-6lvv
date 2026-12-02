@@ -11,10 +11,11 @@ PYTHONPATH=src python3 -m dentroute demo
 python3 -m unittest -v
 PYTHONPATH=src python3 -m dentroute seed
 PYTHONPATH=src python3 -m dentroute promise-handoff sample_data/request.json
+PYTHONPATH=src python3 -m dentroute outcomes sample_data/outcome.json
 PYTHONPATH=src python3 -m dentroute status
 ```
 
-`demo` 在临时库跑完初始发布、增量、降级、回滚和复查。`seed`、`publish`、`promise-handoff` 与 `status` 则共享 `--db` 所指的 SQLite 台账，进程重启可继续使用。首次样本发布的预期版本为 0；同一个导入命令可以重复执行。
+`demo` 在临时库跑完初始发布、增量、降级、签收回填、回滚和复查。`seed`、`publish`、`promise-handoff`、`outcomes` 与 `status` 则共享 `--db` 所指的 SQLite 台账，进程重启可继续使用。首次样本发布的预期版本为 0；同一个导入命令可以重复执行。
 
 ## 本机 API
 

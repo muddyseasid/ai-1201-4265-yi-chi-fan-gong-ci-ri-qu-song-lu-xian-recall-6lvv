@@ -14,7 +14,7 @@ from .schema import ContractError
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / 'sample_data' / 'prosthesis_dispatch.json'
 LOOKUP = 'promise-handoff'
-EXPERIMENT = False
+EXPERIMENT = True
 
 
 def read_input(path):
@@ -32,11 +32,9 @@ def trace_case(desk, sample):
     normal = desk.lookup(sample['demand'])
     damaged = desk.publish(sample['change'])
     degraded = desk.lookup(sample['degraded'])
-    if EXPERIMENT:
-        observation = sample['feedback'] | {'exposure': degraded['request']}
-        outcome = desk.feedback(observation)
-    else:
-        outcome = None
+    outcome = None
+    if EXPERIMENT and sample.get('feedback') is not None:
+        outcome = desk.feedback(sample['feedback'] | {'receipt': degraded['request']})
     receipt = desk.publish(sample['restore'])
     restored = desk.lookup(sample['recheck'])
     return {'installation': first, 'normal': normal, 'change': damaged, 'degraded': degraded,
@@ -56,7 +54,7 @@ def create_parser():
         command.add_argument('--sample', default=SAMPLES)
     tasks = {'publish':'publish', LOOKUP:'lookup'}
     if EXPERIMENT:
-        tasks['feedback'] = 'feedback'
+        tasks['outcomes'] = 'feedback'
     for action, function in tasks.items():
         parser = verbs.add_parser(action)
         parser.add_argument('input', metavar='JSON')

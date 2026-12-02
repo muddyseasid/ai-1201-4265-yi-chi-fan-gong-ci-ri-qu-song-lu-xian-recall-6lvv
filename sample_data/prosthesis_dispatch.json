@@ -255,7 +255,11 @@
           "ref": "desk-delivery",
           "group_cap": 2,
           "min_score": 0,
-          "starts": 19880
+          "starts": 19880,
+          "trial_experiment": "route-ranking-v2",
+          "trial_candidate": "candidate",
+          "trial_min_samples": 3,
+          "trial_candidate_cap": 4
         }
       ]
     }
@@ -413,7 +417,11 @@
           "ref": "desk-delivery",
           "group_cap": 1,
           "min_score": 0,
-          "starts": 19880
+          "starts": 19880,
+          "trial_experiment": "route-ranking-v2",
+          "trial_candidate": "candidate",
+          "trial_min_samples": 3,
+          "trial_candidate_cap": 4
         }
       ]
     },
@@ -434,6 +442,13 @@
       "max_courier_minutes": 20.0,
       "minimum_signed_stops": 2.0,
       "min_prep_minutes": 6.0
+    }
+  },
+  "feedback": {
+    "actor": "operator",
+    "scope": "desk",
+    "routes": {
+      "replacement-b": true
     }
   },
   "restore": {

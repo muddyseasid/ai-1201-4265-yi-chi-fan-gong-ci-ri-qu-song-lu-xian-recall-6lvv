@@ -11,11 +11,19 @@
 | M5 route_custody | 校验义齿返工包的交接标签与交接方资格 | `route_custody.service` | `src/dentroute/route_custody/decisions.py` `src/dentroute/route_custody/contracts.py` | `tests/test_route_custody.py` |
 | M6 route_embargo | 调度冻结优先于距离和预计时效 | `route_embargo.service` | `src/dentroute/route_embargo/decisions.py` `src/dentroute/route_embargo/contracts.py` | `tests/test_route_embargo.py` |
 | M7 pickup_offer | 按交付门槛生成业务动作，附参考数据和诊断。 | `pickup_offer.service` | `src/dentroute/pickup_offer/publication.py` `src/dentroute/pickup_offer/contracts.py` | `tests/test_pickup_offer.py` |
+| M8 trial | 两套路线排序按取件点签收结果分流，并回填签收结果。 | `desk.feedback` | `src/dentroute/trial.py` `src/dentroute/journal.py` | `tests/test_trial_assignment.py` |
 
 ## 边界回归
 
 | 编号 | 业务边界 | 处理位置 | 测试 |
 |---|---|---|---|
+| TRAP-73 | 回执写明本次用的路线排序。 | `src/dentroute/trial.py` `src/dentroute/pickup_offer/publication.py` | `tests/test_trial_assignment.py::TrialScenarios::test_receipt_states_which_ordering_ran` |
+| TRAP-74 | 没有新排序签收样本的取件点按批次预算继续试跑，不被全站签收率饿死。 | `src/dentroute/trial.py` | `tests/test_trial_assignment.py::TestChoice::test_cold_pickup_keeps_candidate_within_budget` `tests/test_trial_assignment.py::TrialScenarios::test_new_pickup_is_not_starved_by_site_rate` |
+| TRAP-75 | 每取件点每批次的放量有上限，超过后回到已证实排序。 | `src/dentroute/journal.py` `src/dentroute/trial.py` | `tests/test_trial_assignment.py::TrialScenarios::test_candidate_ramp_is_capped_per_pickup` |
+| TRAP-76 | 签收率不高于全站对照时回到对照排序。 | `src/dentroute/trial.py` | `tests/test_trial_assignment.py::TestChoice::test_candidate_beats_site_rate_keeps_running` `::test_tie_keeps_the_proven_ordering` |
+| TRAP-77 | 不在承诺回执里的路线不计入签收成败。 | `src/dentroute/journal.py` `src/dentroute/desk.py` | `tests/test_trial_assignment.py::TrialScenarios::test_routes_not_on_the_receipt_do_not_count` `::test_unknown_receipt_is_rejected` |
+| TRAP-78 | 同一回执、同一路线重试上报不重复计数；改判返回冲突。 | `src/dentroute/journal.py` | `tests/test_trial_assignment.py::TrialScenarios::test_signature_replay_is_not_counted_twice` `::test_conflicting_signature_for_same_receipt_is_rejected` |
+| TRAP-79 | 换版后迟到的签收记录归原批次，当前分流不受影响。 | `src/dentroute/journal.py` `src/dentroute/desk.py` | `tests/test_trial_assignment.py::TrialScenarios::test_late_signature_stays_in_original_batch` |
 | TRAP-54 | 更新词条后下一次检索使用新展开。 | `src/dentroute/handoff_terms/rewrite.py` | `tests/test_handoff_terms.py::TestBusinessRules::test_replacement_drops_previous_expansion` |
 | TRAP-50 | 两个召回通道用名次合并，重复候选未重复占位。 | `src/dentroute/courier_routes/retrieval.py` | `tests/test_courier_routes.py::TestBusinessRules::test_reciprocal_ranking` |
 | TRAP-42 | 未来版本及撤回记录被排除。 | `src/dentroute/courier_routes/retrieval.py` | `tests/test_courier_routes.py::TestBusinessRules::test_visibility_clock` |
